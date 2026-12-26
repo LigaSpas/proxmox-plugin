@@ -71,10 +71,29 @@ public class Connector implements AutoCloseable {
         }
     }
 
-    /** The QEMU virtual machines of the whole datacenter and the nodes they were on when it was read. */
+    // The guest types of the Proxmox API; they are also the path segments below nodes/{node}.
+    private static final String QEMU = "qemu";
+    private static final String LXC = "lxc";
+
+    /** A virtual machine or container as listed by the datacenter. */
+    private static final class Guest {
+        final String type;
+        final String node;
+        final String name;
+
+        Guest(String type, String node, String name) {
+            this.type = type;
+            this.node = node;
+            this.name = name;
+        }
+    }
+
+    /**
+     * The virtual machines and containers of the whole datacenter and the nodes they were on when it
+     * was read. Both share one range of ids.
+     */
     private static final class VmLocations {
-        final Map<Integer, String> nodes = new TreeMap<>();
-        final Map<Integer, String> names = new TreeMap<>();
+        final Map<Integer, Guest> guests = new TreeMap<>();
         final long readAtMs = System.currentTimeMillis();
 
         boolean isOlderThan(long lifetimeMs) {
@@ -264,14 +283,25 @@ public class Connector implements AutoCloseable {
      *     datacenter does not list it
      */
     public String findNodeOfQemuMachine(Integer vmid) throws LoginException, ProxmoxException {
+        Guest guest = findGuest(vmid, QEMU);
+        return guest != null && QEMU.equals(guest.type) ? guest.node : null;
+    }
+
+    /**
+     * @param type the type the caller looks for, or {@code null} for any; a cached guest of another
+     *     type counts as missing, so the listing is read again soon
+     * @return the virtual machine or container, or {@code null} if the datacenter does not list it
+     */
+    private Guest findGuest(Integer vmid, String type) throws LoginException, ProxmoxException {
         VmLocations locations = vmLocations;
         if (locations != null && !locations.isOlderThan(vmLocationLifetimeMs)) {
-            String node = locations.nodes.get(vmid);
-            if (node != null || !locations.isOlderThan(vmLocationMissLifetimeMs)) {
-                return node;
+            Guest guest = locations.guests.get(vmid);
+            boolean found = guest != null && guest.node != null && (type == null || type.equals(guest.type));
+            if (found || !locations.isOlderThan(vmLocationMissLifetimeMs)) {
+                return guest;
             }
         }
-        return readVmLocations().nodes.get(vmid);
+        return readVmLocations().guests.get(vmid);
     }
 
     private VmLocations readVmLocations() throws LoginException, ProxmoxException {
@@ -280,19 +310,119 @@ public class Connector implements AutoCloseable {
         VmLocations locations = new VmLocations();
         for (int i = 0; i < resources.length(); i++) {
             JSONObject vm = resources.getJSONObject(i);
-            // The listing also contains containers ("lxc")
-            if (!"qemu".equals(vm.optString("type")) || !vm.has("vmid")) {
+            String type = vm.optString("type");
+            if (!(QEMU.equals(type) || LXC.equals(type)) || !vm.has("vmid")) {
                 continue;
             }
             int vmid = vm.getInt("vmid");
-            String node = vm.optString("node", null);
-            if (node != null) {
-                locations.nodes.put(vmid, node);
-            }
-            locations.names.put(vmid, vm.optString("name", "VM " + vmid));
+            String name = vm.optString("name", (LXC.equals(type) ? "CT " : "VM ") + vmid);
+            locations.guests.put(vmid, new Guest(type, vm.optString("node", null), name));
         }
         vmLocations = locations;
         return locations;
+    }
+
+    // ------------------------------------------------------------------
+    // Virtual machines and containers alike, as used by agents
+    // ------------------------------------------------------------------
+
+    /**
+     * @param node the node to list; if blank, all nodes are listed
+     * @return the virtual machines and containers, keyed and sorted by id, with their names as values;
+     *     the names of containers are marked with {@code [LXC]}
+     */
+    public Map<Integer, String> getGuests(String node) throws LoginException, ProxmoxException {
+        String wantedNode = isBlank(node) ? null : nodeSegment(node.trim());
+        Map<Integer, String> res = new TreeMap<>();
+        readVmLocations().guests.forEach((vmid, guest) -> {
+            if (wantedNode == null || wantedNode.equals(guest.node)) {
+                res.put(vmid, LXC.equals(guest.type) ? guest.name + " [LXC]" : guest.name);
+            }
+        });
+        return res;
+    }
+
+    /**
+     * Like {@link #qemuPath}, but for a virtual machine or a container. A guest the datacenter does
+     * not report is taken for a virtual machine on the expected node. If the listing fails, the last
+     * one still tells what kind of guest it is.
+     */
+    private String guestPath(String node, Integer vmid) throws LoginException, ProxmoxException {
+        String id = vmidSegment(vmid);
+        String expectedNode = isBlank(node) ? null : nodeSegment(node.trim());
+        String type = QEMU;
+        String actualNode = expectedNode;
+        try {
+            Guest guest = findGuest(vmid, null);
+            if (guest != null) {
+                type = guest.type;
+                actualNode = guest.node == null ? expectedNode : guest.node;
+            }
+        } catch (ProxmoxException e) {
+            VmLocations last = vmLocations;
+            Guest known = last == null ? null : last.guests.get(vmid);
+            if (known != null) {
+                type = known.type;
+                actualNode = expectedNode == null ? known.node : expectedNode;
+            }
+            if (actualNode == null) {
+                throw e;
+            }
+            LOGGER.log(Level.FINE, "Could not look up the node of guest " + vmid, e);
+        }
+        if (actualNode == null) {
+            throw new ProxmoxException("Virtual machine or container " + vmid + " was not found on any node of the"
+                    + " datacenter. It does not exist, or the account lacks the permission VM.Audit to see it.");
+        }
+        return "nodes/" + nodeSegment(actualNode) + "/" + type + "/" + id;
+    }
+
+    public JSONObject getGuestStatus(String node, Integer vmid) throws LoginException, ProxmoxException {
+        String url = guestPath(node, vmid) + "/status/current";
+        return dataObject(getJSONResource(url), url);
+    }
+
+    public boolean isGuestRunning(String node, Integer vmid) throws LoginException, ProxmoxException {
+        return "running".equals(getGuestStatus(node, vmid).optString("status"));
+    }
+
+    public List<String> getGuestSnapshots(String node, Integer vmid) throws LoginException, ProxmoxException {
+        return snapshotNames(guestPath(node, vmid) + "/snapshot");
+    }
+
+    /** A running guest is stopped by Proxmox for the rollback, and left stopped afterwards. */
+    public String rollbackGuestSnapshot(String node, Integer vmid, String snapshotName)
+            throws LoginException, ProxmoxException {
+        String snapshot = snapshotSegment(snapshotName);
+        return postTask(guestPath(node, vmid) + "/snapshot/" + snapshot + "/rollback");
+    }
+
+    public String startGuest(String node, Integer vmid) throws LoginException, ProxmoxException {
+        return postTask(guestPath(node, vmid) + "/status/start");
+    }
+
+    public String stopGuest(String node, Integer vmid) throws LoginException, ProxmoxException {
+        return postTask(guestPath(node, vmid) + "/status/stop");
+    }
+
+    public String shutdownGuest(String node, Integer vmid) throws LoginException, ProxmoxException {
+        return postTask(guestPath(node, vmid) + "/status/shutdown");
+    }
+
+    private String postTask(String url) throws LoginException, ProxmoxException {
+        return dataString(postJSONResource(url, ""), url);
+    }
+
+    private List<String> snapshotNames(String url) throws LoginException, ProxmoxException {
+        List<String> res = new ArrayList<>();
+        JSONArray snapshots = dataArray(getJSONResource(url), url);
+        for (int i = 0; i < snapshots.length(); i++) {
+            String name = snapshots.getJSONObject(i).optString("name", null);
+            if (name != null) {
+                res.add(name);
+            }
+        }
+        return res;
     }
 
     /**
@@ -540,9 +670,12 @@ public class Connector implements AutoCloseable {
      * @return {@code true} if the task status describes a task that finished without error.
      */
     public static boolean isTaskSuccessful(JSONObject taskStatus) {
-        return taskStatus != null
-                && "stopped".equals(taskStatus.optString("status"))
-                && "OK".equals(taskStatus.optString("exitstatus"));
+        if (taskStatus == null || !"stopped".equals(taskStatus.optString("status"))) {
+            return false;
+        }
+        String exitStatus = taskStatus.optString("exitstatus");
+        // A task that only logged warnings did its work; containers often warn when they start.
+        return "OK".equals(exitStatus) || exitStatus.startsWith("WARNINGS: ");
     }
 
     /**
@@ -550,7 +683,13 @@ public class Connector implements AutoCloseable {
      *     with their names as values.
      */
     public Map<Integer, String> getQemuMachines() throws LoginException, ProxmoxException {
-        return new TreeMap<>(readVmLocations().names);
+        Map<Integer, String> res = new TreeMap<>();
+        readVmLocations().guests.forEach((vmid, guest) -> {
+            if (QEMU.equals(guest.type)) {
+                res.put(vmid, guest.name);
+            }
+        });
+        return res;
     }
 
     /**
@@ -576,16 +715,7 @@ public class Connector implements AutoCloseable {
     }
 
     public List<String> getQemuMachineSnapshots(String node, Integer vmid) throws LoginException, ProxmoxException {
-        List<String> res = new ArrayList<>();
-        String url = qemuPath(node, vmid) + "/snapshot";
-        JSONArray snapshots = dataArray(getJSONResource(url), url);
-        for (int i = 0; i < snapshots.length(); i++) {
-            String name = snapshots.getJSONObject(i).optString("name", null);
-            if (name != null) {
-                res.add(name);
-            }
-        }
-        return res;
+        return snapshotNames(qemuPath(node, vmid) + "/snapshot");
     }
 
     public String rollbackQemuMachineSnapshot(String node, Integer vmid, String snapshotName)

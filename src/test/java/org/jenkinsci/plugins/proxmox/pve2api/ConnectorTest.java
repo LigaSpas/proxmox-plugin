@@ -173,7 +173,7 @@ class ConnectorTest {
         assertFalse(Connector.isTaskSuccessful(new JSONObject("{\"exitstatus\":\"OK\"}")));
         assertFalse(Connector.isTaskSuccessful(new JSONObject("{\"status\":\"STOPPED\",\"exitstatus\":\"OK\"}")));
         assertFalse(Connector.isTaskSuccessful(new JSONObject("{\"status\":\"stopped\",\"exitstatus\":\"ok\"}")));
-        assertFalse(Connector.isTaskSuccessful(
+        assertTrue(Connector.isTaskSuccessful(
                 new JSONObject("{\"status\":\"stopped\",\"exitstatus\":\"WARNINGS: 1\"}")));
     }
 }

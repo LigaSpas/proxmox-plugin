@@ -277,7 +277,7 @@ public class VirtualMachineSlave extends Slave implements ProxmoxAgent {
             items.add("[Select]", "");
             Datacenter datacenter = getDatacenterByDescription(datacenterDescription);
             if (datacenter != null) {
-                Map<Integer, String> machines = datacenter.getQemuMachines(datacenterNode);
+                Map<Integer, String> machines = datacenter.getGuests(datacenterNode);
                 for (Map.Entry<Integer, String> me : machines.entrySet()) {
                     items.add(me.getValue() + " (" + me.getKey() + ")", me.getKey().toString());
                 }
@@ -298,7 +298,7 @@ public class VirtualMachineSlave extends Slave implements ProxmoxAgent {
             if (datacenter != null && virtualMachineId != null && !virtualMachineId.isEmpty()) {
                 try {
                     int vmid = Integer.parseInt(virtualMachineId);
-                    for (String snapshot : datacenter.getQemuMachineSnapshots(datacenterNode, vmid)) {
+                    for (String snapshot : datacenter.getGuestSnapshots(datacenterNode, vmid)) {
                         items.add(snapshot);
                     }
                 } catch (NumberFormatException e) {
@@ -333,7 +333,7 @@ public class VirtualMachineSlave extends Slave implements ProxmoxAgent {
                 return FormValidation.ok("'current' is selected, so the virtual machine will not be reverted");
             }
             try {
-                List<String> snapshots = datacenter.proxmoxInstance().getQemuMachineSnapshots(datacenterNode, vmid);
+                List<String> snapshots = datacenter.proxmoxInstance().getGuestSnapshots(datacenterNode, vmid);
                 if (snapshots.contains(snapshotName)) {
                     return FormValidation.ok("Snapshot '" + snapshotName + "' exists and can be rolled back to");
                 }
@@ -356,10 +356,10 @@ public class VirtualMachineSlave extends Slave implements ProxmoxAgent {
             if (datacenter == null) return FormValidation.error("Datacenter not found!");
             try {
                 Connector pveApi = datacenter.proxmoxInstance();
-                if (pveApi.isQemuMachineRunning(datacenterNode, virtualMachineId)) {
+                if (pveApi.isGuestRunning(datacenterNode, virtualMachineId)) {
                     return FormValidation.warning("VM " + virtualMachineId + " is already running");
                 }
-                String taskId = pveApi.startQemuMachine(datacenterNode, virtualMachineId);
+                String taskId = pveApi.startGuest(datacenterNode, virtualMachineId);
                 return FormValidation.ok("Start task initiated with ID: " + taskId);
             } catch (LoginException e) {
                 return FormValidation.error("Login Failed: " + e.getMessage());
@@ -378,10 +378,10 @@ public class VirtualMachineSlave extends Slave implements ProxmoxAgent {
             if (datacenter == null) return FormValidation.error("Datacenter not found!");
             try {
                 Connector pveApi = datacenter.proxmoxInstance();
-                if (!pveApi.isQemuMachineRunning(datacenterNode, virtualMachineId)) {
+                if (!pveApi.isGuestRunning(datacenterNode, virtualMachineId)) {
                     return FormValidation.warning("VM " + virtualMachineId + " is already stopped");
                 }
-                String taskId = pveApi.stopQemuMachine(datacenterNode, virtualMachineId);
+                String taskId = pveApi.stopGuest(datacenterNode, virtualMachineId);
                 return FormValidation.ok("Stop task initiated with ID: " + taskId);
             } catch (LoginException e) {
                 return FormValidation.error("Login Failed: " + e.getMessage());
@@ -399,7 +399,7 @@ public class VirtualMachineSlave extends Slave implements ProxmoxAgent {
             Datacenter datacenter = getDatacenterByDescription(datacenterDescription);
             if (datacenter == null) return FormValidation.error("Datacenter not found!");
             try {
-                JSONObject status = datacenter.proxmoxInstance().getQemuMachineStatus(datacenterNode, virtualMachineId);
+                JSONObject status = datacenter.proxmoxInstance().getGuestStatus(datacenterNode, virtualMachineId);
                 String vmStatus = status.optString("status", "unknown");
                 boolean isRunning = "running".equals(vmStatus);
 

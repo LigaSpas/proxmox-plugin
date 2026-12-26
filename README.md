@@ -25,7 +25,9 @@ The plugin connects Jenkins to one or more Proxmox datacenters and offers three 
 
 Notes:
 
--   Only Qemu virtual machines are supported (no LXC containers).
+-   Agents on existing machines work with Qemu virtual machines and LXC containers; containers are
+    marked `[LXC]` in the list. A container agent connects over SSH or as an inbound agent, as the
+    guest agent launcher is Qemu only. Agent templates and build steps support Qemu only.
 -   To never roll back the virtual machine of an agent, select the snapshot `current` or the
     revert policy "Never revert".
 -   A failed rollback or start of the virtual machine aborts the agent launch (or the job,

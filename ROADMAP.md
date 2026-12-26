@@ -37,7 +37,8 @@ bug-fix pull request. Ordered roughly by value; the size in brackets is a rough 
 - **Node-independent VM lookup.** VMs are addressed by node and vmid; with migrations or HA the
   node changes. Resolve the current node via `cluster/resources?type=vm` and make the node field
   optional. (S/M)
-- **LXC containers.** Only QEMU VMs are supported; the `nodes/{node}/lxc` endpoints offer the
+- **LXC containers for templates and build steps.** Static agents support them; cloning
+  containers and the build steps do not. The `nodes/{node}/lxc` endpoints offer the
   same start/stop/snapshot operations. (M)
 - **Cloud provisioning.** `Datacenter.provision` returns nothing; agents are static. Provision
   agents on demand from a template VM (clone + snapshot) when the label has excess workload. (L)

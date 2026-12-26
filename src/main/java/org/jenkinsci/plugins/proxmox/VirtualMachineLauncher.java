@@ -198,11 +198,11 @@ public class VirtualMachineLauncher extends DelegatingComputerLauncher {
     private boolean startSlaveIfNeeded(TaskListener taskListener) throws IOException, InterruptedException {
         try {
             Connector pve = connector();
-            if (pve.isQemuMachineRunning(datacenterNode, virtualMachineId)) {
+            if (pve.isGuestRunning(datacenterNode, virtualMachineId)) {
                 return false;
             }
             taskListener.getLogger().println("Starting virtual machine...");
-            String taskId = pve.startQemuMachine(datacenterNode, virtualMachineId);
+            String taskId = pve.startGuest(datacenterNode, virtualMachineId);
             awaitTask(pve, taskId, "start", taskListener);
             return true;
         } catch (LoginException e) {
@@ -220,7 +220,7 @@ public class VirtualMachineLauncher extends DelegatingComputerLauncher {
                         .getLogger()
                         .println("Virtual machine \"" + virtualMachineId + "\" (Name \""
                                 + slaveComputer.getDisplayName() + "\") is being reverted...");
-                String taskId = pve.rollbackQemuMachineSnapshot(datacenterNode, virtualMachineId, snapshotName);
+                String taskId = pve.rollbackGuestSnapshot(datacenterNode, virtualMachineId, snapshotName);
                 taskListener.getLogger().println("Proxmox returned: " + taskId);
                 awaitTask(pve, taskId, "roll back", taskListener);
                 closeStaleChannel(slaveComputer, taskListener);
@@ -326,11 +326,11 @@ public class VirtualMachineLauncher extends DelegatingComputerLauncher {
 
         // try to gracefully shutdown the virtual machine
         try {
-            if (!pve.isQemuMachineRunning(datacenterNode, virtualMachineId)) {
+            if (!pve.isGuestRunning(datacenterNode, virtualMachineId)) {
                 taskListener.getLogger().println("Virtual machine is not running; nothing to shut down.");
                 return;
             }
-            String taskId = pve.shutdownQemuMachine(datacenterNode, virtualMachineId);
+            String taskId = pve.shutdownGuest(datacenterNode, virtualMachineId);
             JSONObject taskStatus = pve.waitForTaskToFinish(datacenterNode, taskId);
             if (Connector.isTaskSuccessful(taskStatus)) {
                 taskListener.getLogger().println("Task finished (" + describe(taskStatus) + ")");
@@ -352,7 +352,7 @@ public class VirtualMachineLauncher extends DelegatingComputerLauncher {
                 .println("Virtual machine \"" + virtualMachineId + "\" (agent \"" + slaveComputer.getDisplayName()
                         + "\") could not be shut down gracefully, stopping it instead");
         try {
-            String taskId = pve.stopQemuMachine(datacenterNode, virtualMachineId);
+            String taskId = pve.stopGuest(datacenterNode, virtualMachineId);
             JSONObject taskStatus = pve.waitForTaskToFinish(datacenterNode, taskId);
             taskListener.getLogger().println("Task finished (" + describe(taskStatus) + ")");
         } catch (InterruptedException e) {

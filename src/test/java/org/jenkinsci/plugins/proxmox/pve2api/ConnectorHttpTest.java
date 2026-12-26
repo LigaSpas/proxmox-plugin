@@ -131,6 +131,12 @@ class ConnectorHttpTest {
             respond(exchange, 200, "{\"data\":null}");
         } else if (path.startsWith("nodes/pve1/qemu/100") && !method.equals("GET")) {
             respond(exchange, 200, "{\"data\":\"" + UPID + "\"}");
+        } else if (path.equals("nodes/pve1/lxc/300/status/current")) {
+            respond(exchange, 200, "{\"data\":{\"status\":\"running\"}}");
+        } else if (path.equals("nodes/pve1/lxc/300/snapshot")) {
+            respond(exchange, 200, "{\"data\":[{\"name\":\"clean\"},{\"name\":\"current\"}]}");
+        } else if (path.startsWith("nodes/pve1/lxc/300") && !method.equals("GET")) {
+            respond(exchange, 200, "{\"data\":\"" + UPID + "\"}");
         } else {
             respond(exchange, 500, "{\"data\":null}");
         }
@@ -337,6 +343,50 @@ class ConnectorHttpTest {
         assertThat(connector.findNodeOfQemuMachine(200), is("pve2"));
         assertThat(connector.findNodeOfQemuMachine(300), is(nullValue()));
         assertThat(connector.findNodeOfQemuMachine(999), is(nullValue()));
+    }
+
+    @Test
+    void lists_virtual_machines_and_containers_for_agents() throws Exception {
+        Map<Integer, String> guests = connector.getGuests(null);
+        assertThat(guests.keySet(), contains(100, 101, 200, 300));
+        assertThat(guests.get(300), is("container [LXC]"));
+        assertThat(connector.getGuests("pve2").keySet(), contains(200));
+    }
+
+    @Test
+    void controls_a_container_through_the_lxc_endpoints() throws Exception {
+        assertThat(connector.isGuestRunning(null, 300), is(true));
+        assertThat(connector.getGuestSnapshots(null, 300), contains("clean", "current"));
+        assertThat(connector.rollbackGuestSnapshot(null, 300, "clean"), is(UPID));
+        assertThat(connector.startGuest(null, 300), is(UPID));
+        assertThat(connector.shutdownGuest(null, 300), is(UPID));
+        assertThat(connector.stopGuest(null, 300), is(UPID));
+        assertThat(
+                requests,
+                contains(
+                        "POST access/ticket",
+                        LOOKUP,
+                        "GET nodes/pve1/lxc/300/status/current",
+                        "GET nodes/pve1/lxc/300/snapshot",
+                        "POST nodes/pve1/lxc/300/snapshot/clean/rollback",
+                        "POST nodes/pve1/lxc/300/status/start",
+                        "POST nodes/pve1/lxc/300/status/shutdown",
+                        "POST nodes/pve1/lxc/300/status/stop"));
+    }
+
+    @Test
+    void a_known_container_stays_a_container_if_the_listing_fails() throws Exception {
+        assertThat(connector.startGuest(null, 300), is(UPID));
+        connector.setVmLocationLifetimeMs(0, 0);
+        clusterResources = null;
+        assertThat(connector.stopGuest(null, 300), is(UPID));
+        assertThat(requests, hasItem("POST nodes/pve1/lxc/300/status/stop"));
+    }
+
+    @Test
+    void agents_on_virtual_machines_still_use_the_qemu_endpoints() throws Exception {
+        assertThat(connector.startGuest("pve1", 200), is(UPID_PVE2));
+        assertThat(requests, hasItem("POST nodes/pve2/qemu/200/status/start"));
     }
 
     @Test
