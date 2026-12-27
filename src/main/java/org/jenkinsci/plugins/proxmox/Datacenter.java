@@ -631,33 +631,6 @@ public class Datacenter extends Cloud {
         }
     }
 
-    /**
-     * @param node the node to list; if empty, all nodes are listed
-     * @return the virtual machines and containers an agent can run on, keyed and sorted by id
-     */
-    public Map<Integer, String> getGuests(String node) {
-        try {
-            return proxmoxInstance().getGuests(node);
-        } catch (LoginException | ProxmoxException | RuntimeException e) {
-            LOGGER.log(Level.WARNING, "Could not list virtual machines and containers of " + describeNode(node), e);
-            return Collections.emptyMap();
-        }
-    }
-
-    /** @param node the node the guest is expected on; may be empty, it is looked up anyway */
-    public List<String> getGuestSnapshots(String node, Integer vmid) {
-        if (vmid == null || vmid < 1) {
-            return new ArrayList<>();
-        }
-
-        try {
-            return proxmoxInstance().getGuestSnapshots(node, vmid);
-        } catch (LoginException | ProxmoxException | RuntimeException e) {
-            LOGGER.log(Level.WARNING, "Could not list snapshots of guest " + vmid, e);
-            return new ArrayList<>();
-        }
-    }
-
     private String describeNode(String node) {
         return node == null || node.isEmpty() ? getDatacenterDescription() : "node " + node;
     }

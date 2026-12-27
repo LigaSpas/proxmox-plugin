@@ -16,6 +16,9 @@
         <li><strong>QEMU Guest Agent Launcher:</strong> Uses Proxmox QEMU Guest Agent to launch the Jenkins agent</li>
     </ul>
     <p>
+        <strong>Containers (LXC)</strong> have no QEMU Guest Agent; use SSH for them.
+    </p>
+    <p>
         <strong>Recommendation:</strong> For Proxmox VMs, use the QEMU Guest Agent Launcher for the most
         reliable connection, as it can execute commands directly via the guest agent without requiring
         network connectivity to be fully established.

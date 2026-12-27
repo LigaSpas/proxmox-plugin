@@ -9,6 +9,7 @@ import hudson.slaves.Cloud;
 import hudson.slaves.ComputerLauncher;
 import hudson.slaves.NodeProperty;
 import hudson.slaves.RetentionStrategy;
+import hudson.util.FormFillFailure;
 import hudson.util.FormValidation;
 import hudson.util.ListBoxModel;
 import java.io.IOException;
@@ -253,15 +254,20 @@ public class VirtualMachineSlave extends Slave implements ProxmoxAgent {
         @POST
         public ListBoxModel doFillDatacenterNodeItems(
                 @AncestorInPath Computer computer,
-                @QueryParameter("datacenterDescription") String datacenterDescription) {
+                @QueryParameter("datacenterDescription") String datacenterDescription)
+                throws FormFillFailure {
             checkConfigurePermission(computer);
             ListBoxModel items = new ListBoxModel();
             // The node is optional: the datacenter knows where a virtual machine is.
             items.add("[Automatic]", "");
             Datacenter datacenter = getDatacenterByDescription(datacenterDescription);
             if (datacenter != null) {
-                for (String node : datacenter.getNodes()) {
-                    items.add(node);
+                try {
+                    for (String node : datacenter.proxmoxInstance().getNodes()) {
+                        items.add(node);
+                    }
+                } catch (LoginException | IOException | RuntimeException e) {
+                    throw fillFailure("Could not list the nodes", e);
                 }
             }
             return items;
@@ -271,15 +277,20 @@ public class VirtualMachineSlave extends Slave implements ProxmoxAgent {
         public ListBoxModel doFillVirtualMachineIdItems(
                 @AncestorInPath Computer computer,
                 @QueryParameter("datacenterDescription") String datacenterDescription,
-                @QueryParameter("datacenterNode") String datacenterNode) {
+                @QueryParameter("datacenterNode") String datacenterNode)
+                throws FormFillFailure {
             checkConfigurePermission(computer);
             ListBoxModel items = new ListBoxModel();
             items.add("[Select]", "");
             Datacenter datacenter = getDatacenterByDescription(datacenterDescription);
             if (datacenter != null) {
-                Map<Integer, String> machines = datacenter.getGuests(datacenterNode);
-                for (Map.Entry<Integer, String> me : machines.entrySet()) {
-                    items.add(me.getValue() + " (" + me.getKey() + ")", me.getKey().toString());
+                try {
+                    Map<Integer, String> machines = datacenter.proxmoxInstance().getGuests(datacenterNode);
+                    for (Map.Entry<Integer, String> me : machines.entrySet()) {
+                        items.add(me.getValue() + " (" + me.getKey() + ")", me.getKey().toString());
+                    }
+                } catch (LoginException | IOException | RuntimeException e) {
+                    throw fillFailure("Could not list virtual machines and containers", e);
                 }
             }
             return items;
@@ -290,22 +301,34 @@ public class VirtualMachineSlave extends Slave implements ProxmoxAgent {
                 @AncestorInPath Computer computer,
                 @QueryParameter("datacenterDescription") String datacenterDescription,
                 @QueryParameter("datacenterNode") String datacenterNode,
-                @QueryParameter("virtualMachineId") String virtualMachineId) {
+                @QueryParameter("virtualMachineId") String virtualMachineId)
+                throws FormFillFailure {
             checkConfigurePermission(computer);
             ListBoxModel items = new ListBoxModel();
             items.add("[Select]", "");
             Datacenter datacenter = getDatacenterByDescription(datacenterDescription);
             if (datacenter != null && virtualMachineId != null && !virtualMachineId.isEmpty()) {
+                int vmid;
                 try {
-                    int vmid = Integer.parseInt(virtualMachineId);
-                    for (String snapshot : datacenter.getGuestSnapshots(datacenterNode, vmid)) {
+                    vmid = Integer.parseInt(virtualMachineId);
+                } catch (NumberFormatException e) {
+                    return items; // invalid virtualMachineId input; there are no snapshots to list
+                }
+                try {
+                    for (String snapshot : datacenter.proxmoxInstance().getGuestSnapshots(datacenterNode, vmid)) {
                         items.add(snapshot);
                     }
-                } catch (NumberFormatException e) {
-                    // invalid virtualMachineId input; skip populating snapshots
+                } catch (LoginException | IOException | RuntimeException e) {
+                    throw fillFailure("Could not list snapshots of " + vmid, e);
                 }
             }
             return items;
+        }
+
+        /** A list that could not be read says why, instead of just staying empty. */
+        private static FormFillFailure fillFailure(String what, Exception e) {
+            LOGGER.log(Level.WARNING, what, e);
+            return FormFillFailure.error(what + ": " + e.getMessage());
         }
 
         /**
